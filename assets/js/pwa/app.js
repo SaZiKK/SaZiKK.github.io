@@ -1,56 +1,55 @@
 ---
-layout: compress
+layout: null
 permalink: /assets/js/dist/:basename.min.js
 ---
 
 if ('serviceWorker' in navigator) {
   const isEnabled = '{{ site.pwa.enabled }}' === 'true';
+  const isCacheEnabled = '{{ site.pwa.cache.enabled }}' === 'true';
 
-  if (isEnabled) {
+  if (isEnabled && isCacheEnabled) {
     const swUrl = '{{ '/sw.min.js' | relative_url }}';
-    navigator.serviceWorker.register(swUrl).then((registration) => {
-      // 如果有等待的Service Worker，直接更新
-      if (registration.waiting) {
-        registration.waiting.postMessage('SKIP_WAITING');
-      }
-      
-      registration.addEventListener('updatefound', () => {
-        registration.installing.addEventListener('statechange', () => {
-          if (registration.waiting) {
-            if (navigator.serviceWorker.controller) {
-              // 直接更新，不显示通知
-              registration.waiting.postMessage('SKIP_WAITING');
+
+    navigator.serviceWorker
+      .register(swUrl, { updateViaCache: 'none' })
+      .then((registration) => {
+        if (registration.waiting) {
+          registration.waiting.postMessage('SKIP_WAITING');
+        }
+
+        registration.addEventListener('updatefound', () => {
+          const installing = registration.installing;
+          if (!installing) {
+            return;
+          }
+
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              installing.postMessage('SKIP_WAITING');
             }
+          });
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            registration.update().catch(() => {});
           }
         });
-      });
-    
-      // 添加定时检查更新（每5分钟）
-      setInterval(() => {
-        registration.update();
-      }, 300000);
-      
-      // 页面获得焦点时检查更新
-      window.addEventListener('focus', () => {
-        registration.update();
-      });
-    });
-    
-
-    let refreshing = false;
-
-    {% comment %}Detect controller change and refresh all the opened tabs{% endcomment %}
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
-        window.location.reload();
-        refreshing = true;
-      }
-    });
+      })
+      .catch(() => {});
   } else {
-    navigator.serviceWorker.getRegistrations().then(function (registrations) {
-      for (let registration of registrations) {
-        registration.unregister();
-      }
-    });
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) =>
+        Promise.all(registrations.map((registration) => registration.unregister()))
+      )
+      .catch(() => {});
+
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+        .catch(() => {});
+    }
   }
 }
